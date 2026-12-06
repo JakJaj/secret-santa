@@ -195,6 +195,19 @@ names_text = st.text_area(
     height=180
 )
 
+st.subheader("2. Adres aplikacji")
+
+base_url = st.text_input(
+    "Publiczny adres aplikacji Streamlit",
+    value=get_base_url(),
+    placeholder="https://twoja-aplikacja.streamlit.app",
+    help="Adres jest zapisywany w bazie, aby nie trzeba było wpisywać go ponownie."
+)
+
+# Zapis adresu po zmianie
+if base_url.strip().startswith(("https://", "http://")):
+    save_base_url(base_url.strip().rstrip("/"))
+st.divider()
 
 if st.button(
     "🎲 Wylosuj i wygeneruj linki",
@@ -237,19 +250,7 @@ if st.button(
 
         st.rerun()
         
-st.subheader("2. Adres aplikacji")
 
-base_url = st.text_input(
-    "Publiczny adres aplikacji Streamlit",
-    value=get_base_url(),
-    placeholder="https://twoja-aplikacja.streamlit.app",
-    help="Adres jest zapisywany w bazie, aby nie trzeba było wpisywać go ponownie."
-)
-
-# Zapis adresu po zmianie
-if base_url.strip().startswith(("https://", "http://")):
-    save_base_url(base_url.strip().rstrip("/"))
-st.divider()
 
 st.subheader("3. Zapisane linki uczestników")
 
