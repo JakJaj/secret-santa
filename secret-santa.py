@@ -73,7 +73,6 @@ def get_all_assignments():
         return conn.execute("""
             SELECT token, giver
             FROM assignments
-            ORDER BY giver COLLATE NOCASE
         """).fetchall()
 
 def save_base_url(url):
@@ -188,25 +187,7 @@ with st.sidebar:
         st.session_state["logged_in"] = False
         st.rerun()
 
-
-st.write(
-    "Zarządzaj losowaniem i prywatnymi linkami uczestników."
-)
-
-st.subheader("1. Adres aplikacji")
-
-base_url = st.text_input(
-    "Publiczny adres aplikacji Streamlit",
-    value=get_base_url(),
-    placeholder="https://twoja-aplikacja.streamlit.app",
-    help="Adres jest zapisywany w bazie, aby nie trzeba było wpisywać go ponownie."
-)
-
-# Zapis adresu po zmianie
-if base_url.strip().startswith(("https://", "http://")):
-    save_base_url(base_url.strip().rstrip("/"))
-
-st.subheader("2. Uczestnicy")
+st.subheader("1. Uczestnicy")
 
 names_text = st.text_area(
     "Jedna osoba w każdej linii",
@@ -255,7 +236,19 @@ if st.button(
         )
 
         st.rerun()
+        
+st.subheader("2. Adres aplikacji")
 
+base_url = st.text_input(
+    "Publiczny adres aplikacji Streamlit",
+    value=get_base_url(),
+    placeholder="https://twoja-aplikacja.streamlit.app",
+    help="Adres jest zapisywany w bazie, aby nie trzeba było wpisywać go ponownie."
+)
+
+# Zapis adresu po zmianie
+if base_url.strip().startswith(("https://", "http://")):
+    save_base_url(base_url.strip().rstrip("/"))
 st.divider()
 
 st.subheader("3. Zapisane linki uczestników")
@@ -303,7 +296,3 @@ else:
     )
 
 st.divider()
-
-st.caption(
-    "Secret Santa 🎅 | Prywatne losowanie prezentów"
-)
