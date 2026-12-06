@@ -1,6 +1,10 @@
+
+    
+  
 import secrets
 import sqlite3
 from pathlib import Path
+from urllib.parse import urlencode
 
 import streamlit as st
 
@@ -19,24 +23,19 @@ def init_db():
 
 
 def draw_names(names):
-    """Zwraca losowe przypisania bez losowania samego siebie."""
     shuffled = names[:]
     rng = secrets.SystemRandom()
-
-    # Dla małej grupy losujemy permutację aż nie będzie samoprzypisań.
-    # Działa dla każdej liczby uczestników >= 2.
     while True:
         rng.shuffle(shuffled)
         if all(giver != recipient for giver, recipient in zip(names, shuffled)):
-            return shuffled[:]
+            return shuffled
 
 
 def save_assignments(names, recipients):
-    rows = []
-    for giver, recipient in zip(names, recipients):
-        token = secrets.token_urlsafe(24)
-        rows.append((token, giver, recipient))
-
+    rows = [
+        (secrets.token_urlsafe(32), giver, recipient)
+        for giver, recipient in zip(names, recipients)
+    ]
     with sqlite3.connect(DB_PATH) as conn:
         conn.execute("DELETE FROM assignments")
         conn.executemany(
@@ -48,41 +47,57 @@ def save_assignments(names, recipients):
 
 def get_recipient(token):
     with sqlite3.connect(DB_PATH) as conn:
-        row = conn.execute(
-            "SELECT recipient FROM assignments WHERE token = ?", (token,)
+        result = conn.execute(
+            "SELECT recipient FROM assignments WHERE token = ?",
+            (token,),
         ).fetchone()
-    return row[0] if row else None
+    return result[0] if result else None
 
 
-init_db()
 st.set_page_config(page_title="Secret Santa", page_icon="🎅")
-st.title("🎅 Secret Santa")
-st.write("Wpisz uczestników, wylosuj pary i wyślij każdej osobie jej prywatny link.")
+init_db()
 
-# Widok uczestnika — otwiera się po wejściu w link z tokenem.
-token = st.query_params.get("token")
+# Odczyt parametru z linku. Obsługuje aktualne i starsze wersje Streamlit.
+try:
+    token = st.query_params.get("token")
+except Exception:
+    old_params = st.experimental_get_query_params()
+    token_values = old_params.get("token", [])
+    token = token_values[0] if token_values else None
+
+if isinstance(token, list):
+    token = token[0] if token else None
+
 if token:
     recipient = get_recipient(token)
+    st.title("🎅 Secret Santa")
     if recipient:
         st.success("Twoja osoba do obdarowania to:")
         st.header(f"🎁 {recipient}")
-        st.caption("Nie pokazuj tego ekranu innym uczestnikom 😉")
+        st.write("Miłego obdarowywania! Nie pokazuj tego ekranu innym 😉")
     else:
-        st.error("Ten link jest nieprawidłowy albo losowanie zostało zastąpione nowym.")
+        st.error(
+            "Nie znaleziono losowania dla tego linku. "
+            "Możliwe, że losowanie zostało wykonane ponownie albo baza danych "
+            "nie jest współdzielona/zachowana pomiędzy uruchomieniami aplikacji."
+        )
     st.stop()
 
-st.subheader("1. Lista uczestników")
+st.title("🎅 Secret Santa")
+st.write("Wpisz uczestników, wylosuj pary i wyślij każdej osobie jej prywatny link.")
+
+st.subheader("1. Uczestnicy")
 names_text = st.text_area(
     "Jedna osoba w każdej linii",
     placeholder="Ala\nBartek\nCelina\nDawid",
     height=180,
 )
 
-st.subheader("2. Link do aplikacji")
+st.subheader("2. Adres aplikacji")
 base_url = st.text_input(
     "Publiczny adres aplikacji Streamlit",
     placeholder="https://twoja-aplikacja.streamlit.app",
-    help="Wklej adres po opublikowaniu aplikacji. Linki będą prowadzić właśnie pod ten adres.",
+    help="Wklej publiczny adres aplikacji, pod którym uczestnicy będą ją otwierać.",
 )
 
 if st.button("🎲 Wylosuj i wygeneruj linki", type="primary"):
@@ -90,7 +105,7 @@ if st.button("🎲 Wylosuj i wygeneruj linki", type="primary"):
 
     if len(names) < 2:
         st.error("Potrzebujesz co najmniej 2 uczestników.")
-    elif len(set(name.casefold() for name in names)) != len(names):
+    elif len({name.casefold() for name in names}) != len(names):
         st.error("Każdy uczestnik musi mieć unikalne imię/nazwę.")
     elif not base_url.strip().startswith(("https://", "http://")):
         st.error("Podaj pełny adres aplikacji, zaczynający się od https:// lub http://.")
@@ -99,24 +114,23 @@ if st.button("🎲 Wylosuj i wygeneruj linki", type="primary"):
         rows = save_assignments(names, recipients)
         clean_url = base_url.strip().rstrip("/")
         st.session_state["generated_links"] = [
-            (giver, f"{clean_url}/?token={token}") for token, giver, _ in rows
+            (giver, f"{clean_url}/?{urlencode({'token': token})}")
+            for token, giver, recipient in rows
         ]
-        st.success("Losowanie gotowe! Każdy uczestnik ma dokładnie jedną osobę.")
+        st.success("Losowanie gotowe! Każdy uczestnik ma jedną osobę.")
 
 if "generated_links" in st.session_state:
-    st.subheader("3. Prywatne linki do ręcznego wysłania")
+    st.subheader("3. Linki do wysłania")
     st.warning(
-        "Każdy link jest prywatny — wyślij go tylko wskazanej osobie. "
-        "Nie klikaj ponownie losowania, bo poprzednie linki przestaną działać."
+        "Wyślij każdej osobie wyłącznie jej link. Nie wykonuj ponownego losowania, "
+        "bo poprzednie linki zostaną unieważnione."
     )
     for giver, link in st.session_state["generated_links"]:
         st.text_input(f"Link dla: {giver}", value=link, key=f"link_{giver}")
-    st.caption("Możesz skopiować każdy link i wysłać go uczestnikowi np. przez Messenger lub WhatsApp.")
 
 st.divider()
 st.caption(
-    "Bez kont i logowania. Przypisania są przechowywane w pliku secret_santa.db. "
-    "Jeśli wdrażasz aplikację w chmurze, upewnij się, że platforma zachowuje ten plik "
-    "pomiędzy restartami."
+    "Aplikacja nie wymaga kont uczestników. Na hostingu baza danych musi być "
+    "trwała i wspólna dla wszystkich odwiedzin aplikacji."
 )
 
