@@ -1,15 +1,13 @@
 
-    
-  
 import secrets
 import sqlite3
+import hmac
 from pathlib import Path
 from urllib.parse import urlencode
 
 import streamlit as st
 
 DB_PATH = Path("secret_santa.db")
-
 
 def init_db():
     with sqlite3.connect(DB_PATH) as conn:
@@ -21,13 +19,25 @@ def init_db():
             )
         """)
 
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS app_settings (
+                key TEXT PRIMARY KEY,
+                value TEXT NOT NULL
+            )
+        """)
+
 
 def draw_names(names):
     shuffled = names[:]
     rng = secrets.SystemRandom()
+
     while True:
         rng.shuffle(shuffled)
-        if all(giver != recipient for giver, recipient in zip(names, shuffled)):
+
+        if all(
+            giver != recipient
+            for giver, recipient in zip(names, shuffled)
+        ):
             return shuffled
 
 
@@ -36,12 +46,16 @@ def save_assignments(names, recipients):
         (secrets.token_urlsafe(32), giver, recipient)
         for giver, recipient in zip(names, recipients)
     ]
+
     with sqlite3.connect(DB_PATH) as conn:
         conn.execute("DELETE FROM assignments")
-        conn.executemany(
-            "INSERT INTO assignments (token, giver, recipient) VALUES (?, ?, ?)",
-            rows,
-        )
+
+        conn.executemany("""
+            INSERT INTO assignments
+            (token, giver, recipient)
+            VALUES (?, ?, ?)
+        """, rows)
+
     return rows
 
 
@@ -49,15 +63,43 @@ def get_recipient(token):
     with sqlite3.connect(DB_PATH) as conn:
         result = conn.execute(
             "SELECT recipient FROM assignments WHERE token = ?",
-            (token,),
+            (token,)
         ).fetchone()
+
     return result[0] if result else None
 
+def get_all_assignments():
+    with sqlite3.connect(DB_PATH) as conn:
+        return conn.execute("""
+            SELECT token, giver
+            FROM assignments
+            ORDER BY giver COLLATE NOCASE
+        """).fetchall()
 
-st.set_page_config(page_title="Secret Santa", page_icon="🎅")
+def save_base_url(url):
+    with sqlite3.connect(DB_PATH) as conn:
+        conn.execute("""
+            INSERT OR REPLACE INTO app_settings (key, value)
+            VALUES ('base_url', ?)
+        """, (url,))
+
+def get_base_url():
+    with sqlite3.connect(DB_PATH) as conn:
+        result = conn.execute("""
+            SELECT value FROM app_settings
+            WHERE key = 'base_url'
+        """).fetchone()
+
+    return result[0] if result else ""
+
+st.set_page_config(
+    page_title="Secret Santa",
+    page_icon="🎅",
+    layout="centered"
+)
+
 init_db()
 
-# Odczyt parametru z linku. Obsługuje aktualne i starsze wersje Streamlit.
 try:
     token = st.query_params.get("token")
 except Exception:
@@ -69,68 +111,199 @@ if isinstance(token, list):
     token = token[0] if token else None
 
 if token:
+
     recipient = get_recipient(token)
+
     st.title("🎅 Secret Santa")
+
     if recipient:
-        st.success("Twoja osoba do obdarowania to:")
-        st.header(f"🎁 {recipient}")
-        st.write("Miłego obdarowywania! Nie pokazuj tego ekranu innym 😉")
+        st.success(
+            f"Twoja osoba do obdarowania to: 🎁 {recipient}"
+        )
+
+        st.warning(
+            "Nie pokazuj tego ekranu innym! 😉"
+        )
+
     else:
         st.error(
             "Nie znaleziono losowania dla tego linku. "
-            "Możliwe, że losowanie zostało wykonane ponownie albo baza danych "
-            "nie jest współdzielona/zachowana pomiędzy uruchomieniami aplikacji."
+            "Możliwe, że wykonano nowe losowanie "
+            "albo baza danych nie jest dostępna."
         )
+
     st.stop()
 
-st.title("🎅 Secret Santa")
-st.write("Wpisz uczestników, wylosuj pary i wyślij każdej osobie jej prywatny link.")
+try:
+    ADMIN_PASSWORD = st.secrets["admin_password"]
+except Exception:
+    ADMIN_PASSWORD = None
 
-st.subheader("1. Uczestnicy")
+
+st.title("🎅 Secret Santa")
+
+
+if not ADMIN_PASSWORD:
+
+    st.error("Nie skonfigurowano hasła administratora.")
+
+    st.code(
+        'admin_password = "TWOJE_HASLO"',
+        language="toml"
+    )
+
+    st.stop()
+
+if not st.session_state.get("logged_in", False):
+
+    st.subheader("🔐 Panel administratora")
+
+    password = st.text_input(
+        "Podaj hasło",
+        type="password",
+        placeholder="Hasło administratora"
+    )
+
+    if st.button("Zaloguj", type="primary"):
+
+        if hmac.compare_digest(
+            password,
+            str(ADMIN_PASSWORD)
+        ):
+
+            st.session_state["logged_in"] = True
+            st.rerun()
+
+        else:
+            st.error("Nieprawidłowe hasło!")
+
+    st.stop()
+
+with st.sidebar:
+
+    st.success("Zalogowano jako administrator")
+
+    if st.button("Wyloguj"):
+
+        st.session_state["logged_in"] = False
+        st.rerun()
+
+
+st.write(
+    "Zarządzaj losowaniem i prywatnymi linkami uczestników."
+)
+
+st.subheader("1. Adres aplikacji")
+
+base_url = st.text_input(
+    "Publiczny adres aplikacji Streamlit",
+    value=get_base_url(),
+    placeholder="https://twoja-aplikacja.streamlit.app",
+    help="Adres jest zapisywany w bazie, aby nie trzeba było wpisywać go ponownie."
+)
+
+# Zapis adresu po zmianie
+if base_url.strip().startswith(("https://", "http://")):
+    save_base_url(base_url.strip().rstrip("/"))
+
+st.subheader("2. Uczestnicy")
+
 names_text = st.text_area(
     "Jedna osoba w każdej linii",
     placeholder="Ala\nBartek\nCelina\nDawid",
-    height=180,
+    height=180
 )
 
-st.subheader("2. Adres aplikacji")
-base_url = st.text_input(
-    "Publiczny adres aplikacji Streamlit",
-    placeholder="https://twoja-aplikacja.streamlit.app",
-    help="Wklej publiczny adres aplikacji, pod którym uczestnicy będą ją otwierać.",
-)
 
-if st.button("🎲 Wylosuj i wygeneruj linki", type="primary"):
-    names = [line.strip() for line in names_text.splitlines() if line.strip()]
+if st.button(
+    "🎲 Wylosuj i wygeneruj linki",
+    type="primary"
+):
+
+    names = [
+        line.strip()
+        for line in names_text.splitlines()
+        if line.strip()
+    ]
 
     if len(names) < 2:
-        st.error("Potrzebujesz co najmniej 2 uczestników.")
-    elif len({name.casefold() for name in names}) != len(names):
-        st.error("Każdy uczestnik musi mieć unikalne imię/nazwę.")
-    elif not base_url.strip().startswith(("https://", "http://")):
-        st.error("Podaj pełny adres aplikacji, zaczynający się od https:// lub http://.")
-    else:
-        recipients = draw_names(names)
-        rows = save_assignments(names, recipients)
-        clean_url = base_url.strip().rstrip("/")
-        st.session_state["generated_links"] = [
-            (giver, f"{clean_url}/?{urlencode({'token': token})}")
-            for token, giver, recipient in rows
-        ]
-        st.success("Losowanie gotowe! Każdy uczestnik ma jedną osobę.")
 
-if "generated_links" in st.session_state:
-    st.subheader("3. Linki do wysłania")
-    st.warning(
-        "Wyślij każdej osobie wyłącznie jej link. Nie wykonuj ponownego losowania, "
-        "bo poprzednie linki zostaną unieważnione."
-    )
-    for giver, link in st.session_state["generated_links"]:
-        st.text_input(f"Link dla: {giver}", value=link, key=f"link_{giver}")
+        st.error("Potrzebujesz co najmniej 2 uczestników.")
+
+    elif len({
+        name.casefold() for name in names
+    }) != len(names):
+
+        st.error("Każdy uczestnik musi mieć unikalne imię/nazwę.")
+
+    elif not base_url.strip().startswith(
+        ("https://", "http://")
+    ):
+
+        st.error("Podaj poprawny adres aplikacji.")
+
+    else:
+
+        recipients = draw_names(names)
+
+        save_assignments(names, recipients)
+
+        save_base_url(base_url.strip().rstrip("/"))
+
+        st.success(
+            "🎉 Losowanie zakończone! Linki zapisano w bazie danych."
+        )
+
+        st.rerun()
 
 st.divider()
-st.caption(
-    "Aplikacja nie wymaga kont uczestników. Na hostingu baza danych musi być "
-    "trwała i wspólna dla wszystkich odwiedzin aplikacji."
-)
 
+st.subheader("3. Zapisane linki uczestników")
+
+saved_assignments = get_all_assignments()
+current_base_url = get_base_url()
+
+if saved_assignments and current_base_url:
+
+    st.success(
+        f"Zapisane losowanie: {len(saved_assignments)} uczestników."
+    )
+
+    st.info(
+        "Linki są pobierane bezpośrednio z bazy danych. "
+        "Możesz zamknąć stronę i wrócić do nich później."
+    )
+
+    for saved_token, giver in saved_assignments:
+
+        link = (
+            current_base_url
+            + "/?"
+            + urlencode({"token": saved_token})
+        )
+
+        st.text_input(
+            f"Link dla: {giver}",
+            value=link,
+            key=f"saved_link_{saved_token}"
+        )
+
+elif saved_assignments:
+
+    st.warning(
+        "Losowanie istnieje, ale brakuje adresu aplikacji. "
+        "Uzupełnij go powyżej."
+    )
+
+else:
+
+    st.info(
+        "Nie ma jeszcze żadnego losowania. "
+        "Dodaj uczestników i wykonaj pierwsze losowanie."
+    )
+
+st.divider()
+
+st.caption(
+    "Secret Santa 🎅 | Prywatne losowanie prezentów"
+)
