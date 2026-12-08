@@ -505,10 +505,15 @@ st.warning(
 
 uploaded_db = st.file_uploader(
     "Wybierz plik secret_santa.db",
-    type=["db"],
+    type=None,
     help="Wgraj wcześniej pobraną bazę danych Secret Santa."
 )
 
+if not uploaded_db.name.lower().endswith(
+        (".db", ".sqlite", ".sqlite3")
+    ):
+        st.error("Wybierz prawidłowy plik bazy danych.")
+        st.stop()
 
 if uploaded_db is not None:
 
