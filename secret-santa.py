@@ -509,14 +509,15 @@ uploaded_db = st.file_uploader(
     help="Wgraj wcześniej pobraną bazę danych Secret Santa."
 )
 
-if not uploaded_db.name.lower().endswith(
+
+
+if uploaded_db is not None:
+    if not uploaded_db.name.lower().endswith(
         (".db", ".sqlite", ".sqlite3")
     ):
         st.error("Wybierz prawidłowy plik bazy danych.")
         st.stop()
-
-if uploaded_db is not None:
-
+        
     db_bytes = uploaded_db.getvalue()
 
     st.write(
